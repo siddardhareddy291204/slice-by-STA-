@@ -76,12 +76,24 @@ CREATE TABLE IF NOT EXISTS activity (
   at          TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS activity_day ON activity(day_id, id);
+CREATE TABLE IF NOT EXISTS comments (
+  id         INTEGER PRIMARY KEY,
+  day_id     INTEGER NOT NULL REFERENCES days(id) ON DELETE CASCADE,
+  match_id   INTEGER REFERENCES matches(id) ON DELETE CASCADE,
+  body       TEXT NOT NULL,
+  author     TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comments_day ON comments(day_id, id);
+CREATE INDEX IF NOT EXISTS comments_match ON comments(match_id);
 `;
 
 // Columns added after the first release; applied to older databases on open.
 const MIGRATIONS = [
   ['players', 'profile_photo', 'ALTER TABLE players ADD COLUMN profile_photo TEXT'],
   ['players', 'profile_token', 'ALTER TABLE players ADD COLUMN profile_token TEXT'],
+  ['players', 'gender', 'ALTER TABLE players ADD COLUMN gender TEXT'],
+  ['players', 'age', 'ALTER TABLE players ADD COLUMN age INTEGER'],
   ['days', 'scorer', 'ALTER TABLE days ADD COLUMN scorer TEXT'],
   ['activity', 'by_name', 'ALTER TABLE activity ADD COLUMN by_name TEXT'],
   ['days', 'start_time', 'ALTER TABLE days ADD COLUMN start_time TEXT'],

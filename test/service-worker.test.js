@@ -10,7 +10,7 @@ function worker({ cached, network = async () => ({ ok: true, text: 'new', clone(
     URL, Promise, setTimeout, clearTimeout, Response,
     location: { origin: 'https://slice.test' }, fetch: network,
     caches: {
-      keys: async () => ['slice-v16', 'slice-v18', 'other-app-cache'],
+      keys: async () => ['slice-v18', 'slice-v19', 'other-app-cache'],
       delete: async (key) => { removed.push(key); },
       open: async () => ({ match: async () => cached, put: async (key, response) => puts.push([key, response]) }),
     },
@@ -63,6 +63,6 @@ test('activation reloads legacy refresh windows and preserves unrelated caches',
   let completion;
   w.events.activate({ waitUntil: (p) => { completion = p; } });
   await completion;
-  assert.deepEqual(w.removed, ['slice-v16']);
+  assert.deepEqual(w.removed, ['slice-v18']);
   assert.deepEqual(w.navigated, ['https://slice.test/update.html']);
 });

@@ -4,6 +4,7 @@ import { FORMATS, replay, scoreFromState, validateResult, formatScore } from './
 import { computeStandings, playerOfTheDay, pairOfTheDay, sessionAwards, computeMonthlyStandings, monthlyAwards, computePeriodStandings, STATISTICS_MIN_MATCHES } from './shared/standings.js';
 import { suggestRound } from './shared/scheduler.js';
 import { cleanName, nameKey } from './shared/names.js';
+import { GENDERS, MAX_PLAYER_AGE } from './shared/profiles.js';
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -15,6 +16,18 @@ export class HttpError extends Error {
 const now = () => new Date().toISOString();
 const SESSION_DAYS = 30;
 const MAX_COURTS = 12;
+const PLAYER_PROFILE = 'id, name, gender, age, profile_photo';
+
+function checkPlayerDetails({ gender, age }) {
+  if (gender != null && !GENDERS.includes(gender)) throw new HttpError(400, 'Choose a gender from the list.');
+  if (age != null && (!Number.isInteger(age) || age < 1 || age > MAX_PLAYER_AGE)) {
+    throw new HttpError(400, `Enter an age from 1 to ${MAX_PLAYER_AGE}.`);
+  }
+}
+
+function playerDetails(row) {
+  return { gender: row?.gender ?? null, age: row?.age ?? null };
+}
 
 function toMatch(r) {
   return {
@@ -146,8 +159,12 @@ export class Store {
   // ---------- Players ----------
 
   async listPlayers() {
-    const rows = await this.all('SELECT id, name, archived, profile_photo FROM players ORDER BY archived, name COLLATE NOCASE');
-    return rows.map((r) => ({ id: Number(r.id), name: r.name, archived: !!Number(r.archived), photoUrl: this.photoUrl(r) }));
+    const rows = await this.all(`SELECT ${PLAYER_PROFILE}, archived FROM players ORDER BY archived, name COLLATE NOCASE`);
+    return rows.map((r) => ({ ...this.playerProfile(r), archived: !!Number(r.archived) }));
+  }
+
+  playerProfile(row) {
+    return { id: Number(row.id), name: row.name, ...playerDetails(row), photoUrl: this.photoUrl(row) };
   }
 
   photoUrl(player) {
@@ -184,9 +201,9 @@ export class Store {
   }
 
   async profileByToken(token) {
-    const p = await this.get('SELECT id, name, profile_photo FROM players WHERE profile_token = ?', token);
+    const p = await this.get(`SELECT ${PLAYER_PROFILE} FROM players WHERE profile_token = ?`, token);
     if (!p) throw new HttpError(404, 'This profile link is invalid. Ask the organizer for your link.');
-    return { id: Number(p.id), name: p.name, photoUrl: this.photoUrl(p) };
+    return this.playerProfile(p);
   }
 
   async statisticsShare() {
@@ -217,21 +234,28 @@ export class Store {
     return { name, key };
   }
 
-  async addPlayer(rawName) {
+  async addPlayer(rawName, { gender = null, age = null } = {}) {
+    checkPlayerDetails({ gender, age });
     const { name, key } = await this.checkName(rawName);
-    const r = await this.run('INSERT INTO players (name, name_key, created_at) VALUES (?, ?, ?)', name, key, now());
-    return { id: r.lastInsertRowid, name, archived: false };
+    const r = await this.run('INSERT INTO players (name, name_key, gender, age, created_at) VALUES (?, ?, ?, ?, ?)', name, key, gender, age, now());
+    return { id: r.lastInsertRowid, name, archived: false, gender, age, photoUrl: null };
   }
 
-  async updatePlayer(id, { name, archived }) {
+  async updatePlayer(id, { name, archived, gender, age }) {
     if (!(await this.get('SELECT id FROM players WHERE id = ?', id))) throw new HttpError(404, 'Player not found.');
+    checkPlayerDetails({ gender, age });
+    const fields = { gender, age, archived: archived === undefined ? undefined : archived ? 1 : 0 };
     if (name !== undefined) {
       const checked = await this.checkName(name, id);
-      await this.run('UPDATE players SET name = ?, name_key = ? WHERE id = ?', checked.name, checked.key, id);
+      fields.name = checked.name;
+      fields.name_key = checked.key;
     }
-    if (archived !== undefined) await this.run('UPDATE players SET archived = ? WHERE id = ?', archived ? 1 : 0, id);
-    const p = await this.get('SELECT id, name, archived, profile_photo FROM players WHERE id = ?', id);
-    return { id: Number(p.id), name: p.name, archived: !!Number(p.archived), photoUrl: this.photoUrl(p) };
+    const changes = Object.entries(fields).filter(([, value]) => value !== undefined);
+    if (changes.length) {
+      await this.run(`UPDATE players SET ${changes.map(([column]) => `${column} = ?`).join(', ')} WHERE id = ?`, ...changes.map(([, value]) => value), id);
+    }
+    const p = await this.get(`SELECT ${PLAYER_PROFILE}, archived FROM players WHERE id = ?`, id);
+    return { ...this.playerProfile(p), archived: !!Number(p.archived) };
   }
 
   // ---------- Days ----------
@@ -352,7 +376,7 @@ export class Store {
   async deleteDay(id) {
     await this.dayRow(id);
     return this.tx(async (s) => {
-      for (const table of ['activity', 'matches', 'day_players']) await s.run(`DELETE FROM ${table} WHERE day_id = ?`, id);
+      for (const table of ['comments', 'activity', 'matches', 'day_players']) await s.run(`DELETE FROM ${table} WHERE day_id = ?`, id);
       await s.run('DELETE FROM days WHERE id = ?', id);
       return { deleted: id };
     });
@@ -402,17 +426,19 @@ export class Store {
     const dayId = byToken ? `(SELECT id FROM days WHERE share_token = ?)` : '?';
     const queries = [
       [`SELECT * FROM days WHERE ${where}`, key],
-      ['SELECT id, name, archived FROM players'],
+      ['SELECT id, name, archived, gender, age FROM players'],
       [`SELECT player_id FROM day_players WHERE day_id = ${dayId}`, key],
       [`SELECT * FROM matches WHERE day_id = ${dayId} ORDER BY seq`, key],
+      [`SELECT id, match_id, body, author, created_at FROM comments WHERE day_id = ${dayId} ORDER BY id`, key],
     ];
     if (organizer) queries.push([`SELECT * FROM activity WHERE day_id = ${dayId} ORDER BY id DESC LIMIT 200`, key]);
-    const [dayRows, playerRows, presentRows, matchRows, activityRows = []] = await this.db.readMany(queries);
+    const [dayRows, playerRows, presentRows, matchRows, commentRows, activityRows = []] = await this.db.readMany(queries);
     if (!dayRows[0]) {
       throw new HttpError(404, byToken ? 'This link doesn’t match a session. Ask for a fresh one in the group chat.' : 'That session doesn’t exist.');
     }
     const day = toDay(dayRows[0]);
     const names = Object.fromEntries(playerRows.map((r) => [Number(r.id), r.name]));
+    const profiles = new Map(playerRows.map((r) => [Number(r.id), r]));
     const presentIds = presentRows.map((r) => Number(r.player_id));
     const matches = matchRows.map(toMatch);
     const people = {};
@@ -425,7 +451,11 @@ export class Store {
       present: presentIds.map((id) => ({ id, name: names[id] })).sort((a, b) => a.name.localeCompare(b.name)),
       people,
       matches,
-      standings,
+      standings: standings.map((r) => ({ ...r, ...playerDetails(profiles.get(r.playerId)) })),
+      comments: commentRows.map((r) => ({
+        id: Number(r.id), matchId: r.match_id == null ? null : Number(r.match_id),
+        body: r.body, author: r.author, createdAt: r.created_at,
+      })),
       potd: playerOfTheDay(standings),
       pair: pairOfTheDay(playerRows.map((r) => ({ id: Number(r.id), name: r.name })), matches),
       awards: sessionAwards(standings),
@@ -454,6 +484,21 @@ export class Store {
     return view;
   }
 
+  async addComment(targetId, { body, author }, isMatch = false) {
+    const message = typeof body === 'string' ? body.trim() : '';
+    if (!message || message.length > 1000) throw new HttpError(400, 'Enter a comment of 1 to 1,000 characters.');
+    const name = cleanName(author);
+    if (name.length > 40) throw new HttpError(400, 'Keep the name to 40 characters.');
+    const createdAt = now();
+    const target = isMatch ? 'SELECT day_id, id, ?, ?, ? FROM matches' : 'SELECT id, NULL, ?, ?, ? FROM days';
+    const result = await this.run(
+      `INSERT INTO comments (day_id, match_id, body, author, created_at) ${target} WHERE id = ?`,
+      message, name || null, createdAt, targetId,
+    );
+    if (!result.changes) throw new HttpError(404, isMatch ? 'That match no longer exists.' : 'That session doesn’t exist.');
+    return { id: result.lastInsertRowid, matchId: isMatch ? targetId : null, body: message, author: name || null, createdAt };
+  }
+
   async monthlyView(month) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new HttpError(400, 'Choose a valid month.');
     const start = `${month}-01`;
@@ -473,12 +518,16 @@ export class Store {
     if (!allTime && (!valid(start) || !valid(end))) throw new HttpError(400, 'Choose valid start and end dates.');
     if (start > end) throw new HttpError(400, 'End date must be on or after start date.');
     const { players, sessions } = await this.periodData(start, end);
+    const profiles = new Map(players.map((p) => [p.id, p]));
     return {
       allTime, start: allTime ? sessions[0]?.date ?? null : start,
       end: allTime ? sessions.at(-1)?.date ?? null : end, sessionCount: sessions.length,
       completedMatches: sessions.reduce((n, s) => n + s.matches.filter((m) => m.status === 'completed' && m.score && ['A', 'B'].includes(m.winner)).length, 0),
       ranking, minimumMatches: STATISTICS_MIN_MATCHES,
-      standings: computePeriodStandings(players, sessions, ranking).map((r) => ({ ...r, photoUrl: players.find((p) => p.id === r.playerId)?.photoUrl ?? null })),
+      standings: computePeriodStandings(players, sessions, ranking).map((r) => {
+        const profile = profiles.get(r.playerId);
+        return { ...r, ...playerDetails(profile), photoUrl: profile?.photoUrl ?? null };
+      }),
     };
   }
 
@@ -487,7 +536,7 @@ export class Store {
     const params = filter ? [start, end] : [];
     const [dayRows, playerRows, presentRows, matchRows] = await this.db.readMany([
       [`SELECT id, date, format FROM days ${filter} ORDER BY date, id`, ...params],
-      ['SELECT id, name, profile_photo FROM players'],
+      [`SELECT ${PLAYER_PROFILE} FROM players`],
       [`SELECT day_id, player_id FROM day_players WHERE day_id IN (SELECT id FROM days ${filter})`, ...params],
       [`SELECT * FROM matches WHERE day_id IN (SELECT id FROM days ${filter}) ORDER BY seq`, ...params],
     ]);
@@ -499,7 +548,7 @@ export class Store {
       presentIds: presentBy.get(Number(day.id)) ?? [],
       matches: matchesBy.get(Number(day.id)) ?? [],
     }));
-    const players = playerRows.map((r) => ({ id: Number(r.id), name: r.name, photoUrl: this.photoUrl(r) }));
+    const players = playerRows.map((r) => this.playerProfile(r));
     return { players, sessions };
   }
 
@@ -735,6 +784,7 @@ export class Store {
           before: s.snapshot(m),
         });
       }
+      await s.run('DELETE FROM comments WHERE match_id = ?', id);
       await s.run('DELETE FROM matches WHERE id = ?', id);
       return { deleted: id };
     });

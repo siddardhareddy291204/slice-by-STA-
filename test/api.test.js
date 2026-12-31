@@ -42,8 +42,30 @@ test('organizer flow end to end, and the player link is read-only', async (t) =>
   assert.equal(dup.status, 409);
   assert.match(dup.data.error, /already on the list/);
 
+  const playerUrl = `/api/players/${ids[0]}`;
+  const details = ({ gender, age }) => [gender, age];
+  assert.deepEqual(details((await call('GET', '/api/players')).data.find((p) => p.id === ids[0])), [null, null]);
+  assert.equal((await call('PATCH', playerUrl, { gender: 'Female' }, { auth: false })).status, 401);
+  assert.equal((await call('PATCH', playerUrl, { gender: 'invalid' })).status, 400);
+  for (const age of [0, 121, 18.5, '18']) assert.equal((await call('PATCH', playerUrl, { age })).status, 400);
+  assert.deepEqual(details((await call('PATCH', playerUrl, { gender: 'Female', age: 26 })).data), ['Female', 26]);
+  assert.deepEqual(details((await call('PATCH', playerUrl, { gender: null })).data), [null, 26]);
+  assert.deepEqual(details((await call('PATCH', playerUrl, { gender: 'Female' })).data), ['Female', 26]);
+
   const day = (await call('POST', '/api/days', { date: '2026-10-17', format: 'set', courts: 2, playerIds: ids })).data;
   const [m] = (await call('POST', `/api/days/${day.id}/matches`, { matches: [{ court: 1, kind: 'doubles', teamA: [ids[0], ids[1]], teamB: [ids[2], ids[3]] }] })).data;
+  const sessionComments = `/api/days/${day.id}/comments`;
+  const matchComments = `/api/matches/${m.id}/comments`;
+  assert.equal((await call('POST', sessionComments, { body: 'Needs sign-in' }, { auth: false })).status, 401);
+  assert.equal((await call('POST', matchComments, { body: '  ' })).status, 400);
+  assert.equal((await call('POST', matchComments, { body: 'x'.repeat(1001) })).status, 400);
+  assert.equal((await call('POST', '/api/matches/99999/comments', { body: 'No match' })).status, 404);
+  const sessionNote = await call('POST', sessionComments, { body: '  Courts open at 8.  ', author: ' Coach  Sridhar ' });
+  const matchNote = await call('POST', matchComments, { body: 'Great rally.\nGood recovery.' });
+  assert.equal(sessionNote.status, 200);
+  assert.equal(matchNote.status, 200);
+  assert.deepEqual([sessionNote.data.matchId, sessionNote.data.body, sessionNote.data.author], [null, 'Courts open at 8.', 'Coach Sridhar']);
+  assert.deepEqual([matchNote.data.matchId, matchNote.data.body, matchNote.data.author], [m.id, 'Great rally.\nGood recovery.', null]);
 
   // Play 6–0 point by point, with a stale-device conflict check and an undo.
   let at = 0;
@@ -74,7 +96,8 @@ test('organizer flow end to end, and the player link is read-only', async (t) =>
   assert.equal(view.activity[0].by, 'Coach Sridhar');
 
   // A saved player who wasn't ticked as here can still be put in a match, and joins the session.
-  const late = (await call('POST', '/api/players', { name: 'Rohan Das' })).data;
+  const late = (await call('POST', '/api/players', { name: 'Rohan Das', age: 18 })).data;
+  assert.deepEqual(details(late), [null, 18]);
   const made = await call('POST', `/api/days/${day.id}/matches`, { matches: [{ court: 1, kind: 'singles', teamA: [ids[0]], teamB: [late.id] }] });
   assert.equal(made.status, 200);
   view = (await call('GET', `/api/days/${day.id}`)).data;
@@ -87,12 +110,16 @@ test('organizer flow end to end, and the player link is read-only', async (t) =>
   assert.equal(pub.roster, undefined);
   assert.equal(pub.activity, undefined);
   assert.equal(pub.day.scorer, 'Coach Sridhar');
+  assert.deepEqual(pub.comments, [sessionNote.data, matchNote.data]);
+  assert.deepEqual(details(pub.standings.find((r) => r.playerId === ids[0])), ['Female', 26]);
+  assert.deepEqual(details(pub.standings.find((r) => r.playerId === late.id)), [null, 18]);
   assert.equal((await call('POST', `/api/matches/${m.id}/result`, { score: { a: 6, b: 0 } }, { auth: false })).status, 401);
   assert.equal((await call('GET', '/api/players', null, { auth: false })).status, 401);
 
   // History can browse a month without mixing in sessions from other dates.
   const sameDate = (await call('POST', '/api/days', { date: '2026-10-17', format: 'mtb', courts: 1, playerIds: ids })).data;
   const past = (await call('POST', '/api/days', { date: '2026-09-30', format: 'mtb', courts: 1, playerIds: ids })).data;
+  assert.deepEqual((await call('GET', `/api/public/${sameDate.shareToken}`, null, { auth: false })).data.comments, []);
   const [pastMatch] = (await call('POST', `/api/days/${past.id}/matches`, { matches: [{ court: 1, kind: 'singles', teamA: [ids[0]], teamB: [ids[1]] }] })).data;
   await call('POST', `/api/matches/${pastMatch.id}/result`, { score: { a: 10, b: 8 } });
   const october = (await call('GET', '/api/days?month=2026-10')).data;
@@ -151,6 +178,7 @@ test('organizer flow end to end, and the player link is read-only', async (t) =>
   assert.equal(shared.status, 200);
   assert.equal(shared.data.ranking, 'wins');
   assert.equal(shared.data.completedMatches, allTime.completedMatches);
+  assert.deepEqual(details(shared.data.standings.find((r) => r.playerId === ids[0])), ['Female', 26]);
   assert.ok(shared.data.standings.every((r) => !('profile_token' in r)));
   assert.equal((await call('POST', `/api/reports/${reportToken}`, { name: 'Changed' }, { auth: false })).status, 404);
   const sharedPeriod = (await call('GET', `/api/reports/${reportToken}?start=2026-09-30&end=2026-09-30`, null, { auth: false })).data;
@@ -173,11 +201,13 @@ test('organizer flow end to end, and the player link is read-only', async (t) =>
   assert.equal((await call('GET', '/api/profile/invalid', null, { auth: false })).status, 404);
   assert.equal((await call('POST', `/api/profile/${profileToken}`, { photo: 'data:image/svg+xml;base64,PHN2Zz4=' }, { auth: false })).status, 400);
   assert.equal((await call('POST', `/api/profile/${profileToken}`, { photo: 'data:image/png;base64,aW52YWxpZA==' }, { auth: false })).status, 400);
-  const savedPhoto = await call('POST', `/api/profile/${profileToken}`, { photo: png, name: 'Not allowed', id: ids[1] }, { auth: false });
+  const savedPhoto = await call('POST', `/api/profile/${profileToken}`, { photo: png, name: 'Not allowed', id: ids[1], gender: null, age: null }, { auth: false });
   assert.equal(savedPhoto.status, 200);
   assert.equal(savedPhoto.data.name, names[0]);
   assert.ok(savedPhoto.data.photoUrl);
-  assert.equal((await call('GET', `/api/profile/${profileToken}`, null, { auth: false })).data.photoUrl, savedPhoto.data.photoUrl);
+  const photoProfile = (await call('GET', `/api/profile/${profileToken}`, null, { auth: false })).data;
+  assert.equal(photoProfile.photoUrl, savedPhoto.data.photoUrl);
+  assert.deepEqual(details(photoProfile), ['Female', 26]);
   const image = await fetch(base + savedPhoto.data.photoUrl);
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('content-type'), 'image/png');
@@ -202,6 +232,8 @@ test('organizer flow end to end, and the player link is read-only', async (t) =>
   assert.deepEqual(view.pair.winners[0].names, ['Meera Nair', 'Arjun Reddy']);
   assert.equal((await call('POST', `/api/days/${day.id}/matches`, { matches: [{ court: 1, kind: 'singles', teamA: [ids[0]], teamB: [ids[1]] }] })).status, 409);
   assert.equal((await call('POST', `/api/matches/${m.id}/result`, { score: { a: 6, b: 0 } })).status, 409);
+  assert.equal((await call('POST', matchComments, { body: 'Good match!' })).status, 200);
+  assert.equal((await call('POST', sessionComments, { body: 'See you next week.' })).status, 200);
   assert.equal((await call('POST', `/api/days/${day.id}/reopen`)).status, 200);
   assert.equal((await call('GET', `/api/days/${day.id}`)).data.day.finishedAt, null);
   assert.equal((await call('POST', `/api/matches/${m.id}/result`, { score: { a: 6, b: 0 } })).status, 200);
@@ -231,6 +263,10 @@ test('organizer flow end to end, and the player link is read-only', async (t) =>
 
   await call('PATCH', `/api/days/${sameDate.id}`, { title: 'Saturday Tennis' });
   assert.equal((await call('GET', `/api/days/${sameDate.id}`)).data.day.title, 'Saturday Tennis');
+  assert.equal((await call('DELETE', `/api/matches/${m.id}`)).status, 200);
+  assert.ok((await call('GET', `/api/days/${day.id}`)).data.comments.every((comment) => comment.matchId === null));
+  assert.equal((await call('POST', `/api/days/${past.id}/comments`, { body: 'Archived session.' })).status, 200);
   assert.equal((await call('DELETE', `/api/days/${past.id}`)).status, 200);
   assert.equal((await call('GET', `/api/days/${past.id}`)).status, 404);
+  assert.deepEqual(await store.all('SELECT id FROM comments WHERE day_id = ?', past.id), []);
 });

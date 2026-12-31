@@ -6,6 +6,10 @@ Player Statistics opens with all historical records and offers month/custom-peri
 
 **Profile photos:** the Players page has a prominent editor with a player selector, square preview, save and remove controls. Photos are cropped/resized to 256 pixels on the device and stored in the database, so they persist across deployments. **Send private photo-upload link** lets an individual update only their own photo without the club password. Treat each upload link as private: anyone holding it can replace that player's photo. Public reports do not expose upload links.
 
+**Profile details:** set or clear a player's optional gender and age on the Players page. Saved details appear with their profile in the squad, player statistics and session leaderboards, including shared views.
+
+**Comments:** use **Session comments** on a session or **Match comments** on a match, including in Match history. Signed-in club members can post before or after play ends. Anyone with the session link can read the comments for that session.
+
 The courtside home for a day of tennis. Whoever is running the courts marks who showed up, gets fair singles/doubles suggestions, scores matches point by point (or enters a final score), and Slice by STA keeps every player’s record, the session leaderboard and **Player of the Day** up to date. Players follow along on a read-only link.
 
 ## Run it
@@ -84,7 +88,7 @@ Slice by STA is community-run, not an admin tool. The group shares one **club pa
 - **Duplicate names:** names are tidied (spaces) and compared case-, space- and accent-insensitively. A clash is refused with a suggestion to add an initial; archived clashes point you to Restore instead. Players are archived rather than deleted so history stays intact.
 - **Auth:** one shared club password (scrypt-hashed), HttpOnly SameSite cookie sessions for 30 days, simple login throttling, and a custom-header check on every write as CSRF protection. The player link is an unguessable per-day token and its API omits the activity log.
 - **Activity log:** every result entry, correction (with before/after and optional reason), lineup correction on a finished match, incomplete mark, reopen and deletion of a started match is recorded per day.
-- **Privacy:** only player names are stored.
+- **Privacy:** player profiles store names and any optional gender, age or photo added by the club.
 - **Design:** dark forest-green photo headers, a tennis-ball lime accent, white rounded cards, glass controls and a floating pill tab bar. Motion and materials follow Apple’s fluid-interface guidance (via the `apple-design` skill): instant press feedback, iOS sheet easing, translucent chrome with scroll-edge fades, size-specific tracking, and fallbacks for reduced motion, reduced transparency and higher contrast. It uses the system font (SF on iPhone), so nothing loads from the network. Photos are listed in [design/IMAGE_PROMPTS.md](design/IMAGE_PROMPTS.md) and go in `public/img/`. Until they exist, each slot shows a green gradient placeholder.
 
 ## Deploy to Vercel

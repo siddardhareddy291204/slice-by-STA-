@@ -111,7 +111,7 @@ export async function createApp({ dbFile, rootDir }) {
   });
 
   on('GET', '/api/players', 'organizer', () => store.listPlayers());
-  on('POST', '/api/players', 'organizer', ({ body }) => store.addPlayer(body.name));
+  on('POST', '/api/players', 'organizer', ({ body }) => store.addPlayer(body.name, body));
   on('PATCH', '/api/players/(\\d+)', 'organizer', ({ params, body }) => store.updatePlayer(id(params[0]), body));
   on('GET', '/api/players/(\\d+)/photo', 'public', ({ params }) => store.playerPhoto(id(params[0])));
   on('POST', '/api/players/(\\d+)/photo', 'organizer', ({ params, body }) => store.savePlayerPhoto(id(params[0]), body.photo));
@@ -148,6 +148,7 @@ export async function createApp({ dbFile, rootDir }) {
   });
   on('DELETE', '/api/days/(\\d+)', 'organizer', ({ params }) => store.deleteDay(id(params[0])));
   on('PATCH', '/api/days/(\\d+)', 'organizer', ({ params, body }) => store.updateDay(id(params[0]), body));
+  on('POST', '/api/days/(\\d+)/comments', 'organizer', ({ params, body }) => store.addComment(id(params[0]), body));
   on('POST', '/api/days/(\\d+)/finish', 'organizer', ({ params, body }) => store.finishDay(id(params[0]), body));
   on('POST', '/api/days/(\\d+)/reopen', 'organizer', ({ params }) => store.reopenDay(id(params[0])));
   on('POST', '/api/days/(\\d+)/suggest', 'organizer', ({ params, body }) => store.suggest(id(params[0]), body));
@@ -155,6 +156,7 @@ export async function createApp({ dbFile, rootDir }) {
 
   on('PATCH', '/api/matches/(\\d+)', 'organizer', ({ params, body }) => store.updateLineup(id(params[0]), body));
   on('DELETE', '/api/matches/(\\d+)', 'organizer', ({ params }) => store.deleteMatch(id(params[0])));
+  on('POST', '/api/matches/(\\d+)/comments', 'organizer', ({ params, body }) => store.addComment(id(params[0]), body, true));
   on('POST', '/api/matches/(\\d+)/start', 'organizer', ({ params }) => store.startMatch(id(params[0])));
   on('POST', '/api/matches/(\\d+)/point', 'organizer', ({ params, body }) => store.addPoint(id(params[0]), body.side, body.at));
   on('POST', '/api/matches/(\\d+)/undo', 'organizer', ({ params, body }) => store.undoPoint(id(params[0]), body.at));

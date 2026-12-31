@@ -1,5 +1,6 @@
 import { FORMATS, replay, pointDisplay, pointSituation, validateResult, formatScore, scoreFromState } from '/shared/scoring.js';
 import { MIN_MATCHES, MIN_PARTICIPATION_DAYS, STATISTICS_MIN_MATCHES } from '/shared/standings.js';
+import { GENDERS, MAX_PLAYER_AGE } from '/shared/profiles.js';
 
 // ---------- Tiny templating: h`` escapes values, nested h`` stays raw ----------
 class Raw { constructor(s) { this.s = s; } }
@@ -142,6 +143,7 @@ const I = {
   back: svg('<path d="M15 18l-6-6 6-6"/>'),
   share: svg('<path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v13"/>'),
   download: svg('<path d="M12 3v12m-4-4 4 4 4-4M4 17v3h16v-3"/>'),
+  comment: svg('<path d="M20 11a7 7 0 0 1-7 7H9l-5 3v-6a7 7 0 0 1 6-11h3a7 7 0 0 1 7 7Z"/>'),
   users: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18.5 14.8c1.6.8 2.7 2.6 3 5.2"/>'),
   out: svg('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/>'),
   home: svg('<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>'),
@@ -533,6 +535,7 @@ function historyMatch(m, view) {
     <div class="history-match-top"><span>Court ${m.court} · ${m.kind === 'doubles' ? 'Doubles' : 'Singles'}</span><span class="pill ${m.status === 'completed' ? 'done' : m.status === 'live' ? 'live' : ''}">${status}</span></div>
     <div class="history-teams"><span class="${m.winner === 'A' ? 'history-winner' : ''}">${players(m.teamA)}</span><span class="history-score">${score ? formatScore(score) : '—'}</span><span class="${m.winner === 'B' ? 'history-winner' : ''}">${players(m.teamB)}</span></div>
     ${m.incompleteReason ? h`<p class="incomplete-reason">Reason: ${m.incompleteReason}</p>` : ''}
+    ${commentButton(view, m, { history: true })}
   </li>`;
 }
 
@@ -545,6 +548,7 @@ function historySession(day, view) {
     ${day.finishedAt && day.pair?.length ? h`<p class="history-potd">${I.trophy} Pair of the Day · ${day.pair.join(', ')}</p>` : ''}
     ${day.finishedAt ? h`<div class="row wrap-row"><a class="btn btn-light btn-sm" href="#/day/${day.id}/awards/player">Player award</a><a class="btn btn-light btn-sm" href="#/day/${day.id}/awards/pair">Pair award</a></div>` : ''}
     <a class="history-open" href="/api/days/${day.id}/report.pdf" download>${I.download} Download daily PDF</a>
+    ${view ? commentButton(view, null, { history: true }) : ''}
     ${view ? (matches.length ? h`<ol class="list">${matches.map((m) => historyMatch(m, view))}</ol>` : h`<p class="muted small">No matches recorded yet.</p>`)
       : S.history.error ? h`<p class="muted small">Match details could not load.</p>` : h`<div class="history-detail-loading" aria-label="Loading matches"><div class="skeleton"></div><div class="skeleton"></div></div>`}
     <a class="history-open" href="#/day/${day.id}">Open full session ${I.arrow}</a>
@@ -651,7 +655,7 @@ function renderStatistics() {
       <div class="ranking-toggle" role="group" aria-label="Rank players by"><button class="btn ${ranking === 'percentage' ? 'btn-dark' : 'btn-light'}" data-act="statisticsRanking" data-ranking="percentage" aria-pressed="${ranking === 'percentage'}">Win percentage</button><button class="btn ${ranking === 'wins' ? 'btn-dark' : 'btn-light'}" data-act="statisticsRanking" data-ranking="wins" aria-pressed="${ranking === 'wins'}">Matches won</button></div>
       <p class="note statistics-rule" id="statistics-rule">Minimum ${STATISTICS_MIN_MATCHES} completed matches in this period to rank. ${ranking === 'percentage' ? 'Ranked by win percentage, then matches won.' : 'Ranked by matches won, then win percentage.'} Equal records share a rank. Players below the minimum are shown unranked.</p>
       ${!completedMatches ? h`<p class="card statistics-empty" role="status">${allTime ? 'No completed matches recorded yet. Player records will appear here as results are saved.' : 'No completed matches in this period. Choose another month or view all-time statistics.'}</p>` : ''}
-      ${standings.length ? h`<p class="small muted statistics-scroll-hint">Swipe the table to see all columns →</p><div class="statistics-table-wrap" tabindex="0" role="region" aria-label="All player standings, scroll for more columns"><table class="statistics-table" aria-describedby="statistics-rule"><caption>${ranking === 'percentage' ? 'Win percentage' : 'Matches won'} · ${label}</caption><thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Matches<br>played</th><th scope="col">Matches<br>won</th><th scope="col">Matches<br>lost</th><th scope="col">Win %</th><th scope="col">Games<br>won</th><th scope="col">Games<br>lost</th><th scope="col">Days<br>played</th></tr></thead><tbody>${standings.map((r) => h`<tr class="${r.rank === 1 ? 'statistics-leader' : ''}"><td>${r.rank ?? '—'}</td><th scope="row"><span class="statistics-player">${avatar(r)}<span>${r.name}${!r.eligible ? h`<small>${r.matchesPlayed}/15 matches · ${r.matchesNeeded} more to rank</small>` : ''}</span></span></th><td>${r.matchesPlayed}</td><td class="statistics-wins">${r.matchWins}</td><td>${r.matchLosses}</td><td>${r.matchesPlayed ? `${(r.winPct * 100).toFixed(1)}%` : '—'}</td><td>${r.gamesWon}</td><td>${r.gamesLost}</td><td>${r.participationDays}</td></tr>`)}</tbody></table></div>` : empty('No players yet', 'Add players to start tracking their records.')}
+      ${standings.length ? h`<p class="small muted statistics-scroll-hint">Swipe the table to see all columns →</p><div class="statistics-table-wrap" tabindex="0" role="region" aria-label="All player standings, scroll for more columns"><table class="statistics-table" aria-describedby="statistics-rule"><caption>${ranking === 'percentage' ? 'Win percentage' : 'Matches won'} · ${label}</caption><thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Matches<br>played</th><th scope="col">Matches<br>won</th><th scope="col">Matches<br>lost</th><th scope="col">Win %</th><th scope="col">Games<br>won</th><th scope="col">Games<br>lost</th><th scope="col">Days<br>played</th></tr></thead><tbody>${standings.map((r) => h`<tr class="${r.rank === 1 ? 'statistics-leader' : ''}"><td>${r.rank ?? '—'}</td><th scope="row"><span class="statistics-player">${avatar(r)}<span>${r.name}${profileDetails(r)}${!r.eligible ? h`<small>${r.matchesPlayed}/15 matches · ${r.matchesNeeded} more to rank</small>` : ''}</span></span></th><td>${r.matchesPlayed}</td><td class="statistics-wins">${r.matchWins}</td><td>${r.matchLosses}</td><td>${r.matchesPlayed ? `${(r.winPct * 100).toFixed(1)}%` : '—'}</td><td>${r.gamesWon}</td><td>${r.gamesLost}</td><td>${r.participationDays}</td></tr>`)}</tbody></table></div>` : empty('No players yet', 'Add players to start tracking their records.')}
       <p class="note statistics-rule">Dates use the Tennis session date, including both endpoints. Only completed matches count. Doubles results count for each partner. Games include set matches only; match tiebreak points are not games. Players without completed matches remain unranked.</p>
     </section>
   </div>${S.reportToken ? '' : homeTabs('statistics')}`);
@@ -700,10 +704,35 @@ function avatar(player, large = false, preview) {
   const src = preview === undefined ? player.photoUrl : preview;
   return h`<span class="player-avatar ${large ? 'large' : ''}">${src ? h`<img src="${src}" alt="${player.name} profile photo" loading="lazy">` : h`<span aria-hidden="true">${player.name.split(/\s+/).map((s) => s[0]).slice(0, 2).join('')}</span>`}</span>`;
 }
+
+function profileDetails({ gender, age }) {
+  const label = [gender, age == null ? null : `Age ${age}`].filter(Boolean).join(' · ');
+  return label ? h`<small class="profile-details">${label}</small>` : '';
+}
+
+function playerDetailFields({ gender, age } = {}) {
+  return h`<div class="profile-fields">
+    <label class="field"><span>Gender</span><select name="gender">
+      <option value="">Not specified</option>${GENDERS.map((value) => h`<option value="${value}" ${value === gender ? 'selected' : ''}>${value}</option>`)}
+    </select></label>
+    <label class="field"><span>Age</span><input type="number" name="age" min="1" max="${MAX_PLAYER_AGE}" step="1" inputmode="numeric" value="${age ?? ''}"></label>
+  </div>`;
+}
+
+function playerDetailsFromForm({ gender, age }) {
+  return { gender: gender || null, age: age === '' ? null : Number(age) };
+}
+
 function photoEditor(player, self = false) {
-  return h`<section class="card photo-editor"><span class="eyebrow">PLAYER PROFILES</span><h2>${self ? 'Your profile photo' : 'Put a face to every player'}</h2><p class="note">Add a photo from your camera or gallery. It appears beside your player statistics.</p>
+  return h`<section class="card photo-editor"><h2>${self ? 'Your profile photo' : 'Edit player profile'}</h2>
     ${!self ? h`<label class="field"><span>Choose player</span><select data-change="photoPlayer">${S.players.map((p) => h`<option value="${p.id}" ${p.id === player.id ? 'selected' : ''}>${p.name}</option>`)}</select></label>` : ''}
-    <div class="photo-preview">${avatar(player, true, S.photoDraft)}<strong>${player.name}</strong></div>
+    <div class="photo-preview">${avatar(player, true, S.photoDraft)}<div><strong>${player.name}</strong>${profileDetails(player)}</div></div>
+    ${!self ? h`<form class="stack player-details-form" data-form="playerDetails" data-id="${player.id}">
+      ${playerDetailFields(player)}
+      <p class="small muted">Optional. These details appear with player profiles, including shared statistics and session leaderboards.</p>
+      <div class="error" data-error role="alert" hidden></div>
+      <button class="btn btn-lime" type="submit">Save profile details</button>
+    </form>` : ''}
     <label class="btn btn-light photo-picker">Choose photo<input type="file" accept="image/*" data-change="profilePhoto" aria-label="Choose profile photo for ${player.name}"></label>
     <p class="small muted">Photo is cropped to a square. Preview it before saving.</p>
     <div class="statistics-actions"><button class="btn btn-lime" data-act="savePhoto" ${S.photoDraft === undefined ? 'disabled' : ''}>Save photo</button>${player.photoUrl ? h`<button class="btn btn-text" data-act="removePhoto">Remove photo</button>` : ''}</div>
@@ -769,8 +798,8 @@ function renderPlayers() {
           <button class="circle" type="button" data-act="cancelEdit" aria-label="Cancel">${I.x}</button>
         </form><div class="error" data-error hidden style="margin-bottom:10px"></div></li>`
       : h`<li class="player-row ${p.archived ? 'archived' : ''}">
-          ${avatar(p)}<span class="name">${p.name}</span>
-          <button class="btn btn-light btn-sm" data-act="editPhoto" data-id="${p.id}" aria-label="Edit photo for ${p.name}">Photo</button>
+          ${avatar(p)}<span class="name">${p.name}${profileDetails(p)}</span>
+          <button class="btn btn-light btn-sm" data-act="editProfile" data-id="${p.id}" aria-label="Edit profile for ${p.name}">Profile</button>
           ${p.archived
             ? h`<button class="btn btn-light btn-sm" data-act="archivePlayer" data-id="${p.id}" data-on="0">Restore</button>`
             : h`<button class="circle" data-act="editPlayer" data-id="${p.id}" aria-label="Rename ${p.name}">${I.pencil}</button>
@@ -780,12 +809,12 @@ function renderPlayers() {
   <div class="wrap">
     <a class="report-download" href="#/statistics">${I.chart}<span>Player statistics<small class="muted" style="display:block">View every player’s full historical record</small></span>${I.arrow}</a>
     ${S.players.length ? photoEditor(currentPhotoPlayer()) : ''}
-    <label class="field" for="newPlayer"><span>Add a player</span></label>
-    <form class="row" data-form="addPlayer">
-      <input id="newPlayer" type="text" name="name" maxlength="40" required autocomplete="off">
-      <button class="btn btn-lime" type="submit">Add</button>
+    <form class="stack" data-form="addPlayer">
+      <label class="field"><span>Add a player</span><input id="newPlayer" type="text" name="name" maxlength="40" required autocomplete="off"></label>
+      ${playerDetailFields()}
+      <div class="error" data-error role="alert" hidden></div>
+      <button class="btn btn-lime" type="submit">Add player</button>
     </form>
-    <div class="error" data-error hidden id="addPlayerError" style="margin-top:10px"></div>
     <div class="section-head"><h2>Squad</h2><span class="count">${active.length}</span></div>
     ${active.length ? h`<ul class="list card">${active.map(row)}</ul>` : empty('No players yet', 'Add the regulars once.')}
     ${archived.length ? h`<div class="section-head"><h2>Archived</h2><span class="count">${archived.length}</span></div><ul class="list card">${archived.map(row)}</ul>` : ''}
@@ -793,19 +822,23 @@ function renderPlayers() {
   ${homeTabs('players')}`);
 }
 
-FORM.addPlayer = async ({ name: n }) => {
-  try {
-    const p = await api('/api/players', { method: 'POST', body: { name: n } });
-    S.players.push(p);
-    S.players.sort((a, b) => a.archived - b.archived || a.name.localeCompare(b.name));
-    renderPlayers();
-    toast(`${p.name} added`);
-    document.querySelector('[data-form=addPlayer] input')?.focus();
-  } catch (err) {
-    const box = document.getElementById('addPlayerError');
-    box.textContent = err.message;
-    box.hidden = false;
-  }
+FORM.addPlayer = async (fields) => {
+  const nav = navId;
+  const p = await api('/api/players', { method: 'POST', body: { name: fields.name, ...playerDetailsFromForm(fields) } });
+  if (nav !== navId) return;
+  S.players.push(p);
+  S.players.sort((a, b) => a.archived - b.archived || a.name.localeCompare(b.name));
+  renderPlayers();
+  toast(`${p.name} added`);
+  document.getElementById('newPlayer')?.focus();
+};
+FORM.playerDetails = async (fields, form) => {
+  const nav = navId;
+  const p = await api(`/api/players/${form.dataset.id}`, { method: 'PATCH', body: playerDetailsFromForm(fields) });
+  if (nav !== navId) return;
+  S.players = S.players.map((player) => player.id === p.id ? p : player);
+  if (currentPhotoPlayer()?.id === p.id) renderPlayers();
+  toast('Profile details saved');
 };
 FORM.renamePlayer = async ({ name: n }, f) => {
   const p = await api(`/api/players/${f.dataset.id}`, { method: 'PATCH', body: { name: n } });
@@ -823,14 +856,14 @@ ACT.editPlayer = ({ id }) => {
   S.editingPlayer = +id;
   renderPlayers();
 };
-ACT.editPhoto = ({ id }) => {
+ACT.editProfile = ({ id }) => {
   S.photoPlayer = Number(id);
   S.photoDraft = undefined;
   S.editingPlayer = null;
   renderPlayers();
   const editor = document.querySelector('.photo-editor');
   editor?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-  editor?.querySelector('input[type=file]')?.focus({ preventScroll: true });
+  editor?.querySelector('select[name=gender]')?.focus({ preventScroll: true });
 };
 ACT.cancelEdit = () => {
   S.editingPlayer = null;
@@ -957,6 +990,7 @@ async function showDay(id, tab) {
   await fresh(`day:${id}`, () => api(`/api/days/${id}`), (view) => {
     S.view = view;
     if (!S.modal) renderDay();
+    else refreshCommentList(view);
   });
 }
 
@@ -986,7 +1020,7 @@ function dayHero(publicView = false) {
 function renderDay() {
   const { tab } = S.route;
   const body = { courts: courtsTab, standings: standingsTab, activity: activityTab, setup: setupTab }[tab]();
-  paint(h`<div class="wrap">${dayHero()}${sessionControl()}<a class="report-download" href="/api/days/${S.view.day.id}/report.pdf" download>${I.download}<span>Download daily report</span><strong>PDF</strong></a>${body}</div>${dayTabs(S.view.day.id, tab)}`);
+  paint(h`<div class="wrap">${dayHero()}${sessionControl()}<a class="report-download" href="/api/days/${S.view.day.id}/report.pdf" download>${I.download}<span>Download daily report</span><strong>PDF</strong></a>${commentButton(S.view)}${body}</div>${dayTabs(S.view.day.id, tab)}`);
 }
 
 function sessionControl() {
@@ -1087,8 +1121,82 @@ function matchCard(m, organizer) {
     </div>
     ${m.status === 'incomplete' && m.incompleteReason ? h`<p class="incomplete-reason">Reason: ${m.incompleteReason}</p>` : ''}
     ${actions ? h`<div class="match-actions">${actions}</div>` : ''}
+    ${commentButton(S.view, m)}
   </article>`;
 }
+
+// Comments belong to either the session or a single match within it.
+const commentsFor = (view, matchId) => (view.comments ?? []).filter((comment) => comment.matchId === matchId);
+const commentCount = (count) => count ? ` (${count})` : '';
+
+function commentButton(view, match = null, { history = false, glass = false } = {}) {
+  const count = commentsFor(view, match?.id ?? null).length;
+  if (!view.day.shareToken && !count) return '';
+  return h`<button type="button" class="btn ${glass ? 'btn-glass' : 'btn-light'} btn-sm comment-button" data-act="comments" data-id="${view.day.id}" data-key="${match?.id ?? 'session'}" data-history="${history}">${I.comment} ${match ? 'Match comments' : 'Session comments'}<span data-comment-count>${commentCount(count)}</span></button>`;
+}
+
+function commentList(view, matchId) {
+  const comments = commentsFor(view, matchId);
+  if (!comments.length) return h`<p class="small muted">No comments yet.</p>`;
+  return h`<ul class="list comment-list">${comments.map((comment) => h`<li>
+    <div class="row wrap-row comment-byline"><strong>${comment.author || 'Club member'}</strong><time datetime="${comment.createdAt}">${new Date(comment.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time></div>
+    <p>${comment.body}</p>
+  </li>`)}</ul>`;
+}
+
+ACT.comments = ({ id, key, history }) => {
+  const view = history === 'true' ? S.history?.views?.find((item) => item.day.id === +id) : S.view;
+  if (view?.day.id !== +id) return;
+  const match = key === 'session' ? null : view.matches.find((m) => m.id === +key);
+  if (key !== 'session' && !match) return;
+  S.modal = { type: 'comments', view, match };
+  paintModal();
+};
+
+function commentsSheet() {
+  const { view, match } = S.modal;
+  const title = match ? 'Match comments' : 'Session comments';
+  const teams = (ids) => ids.map((id) => view.people[id] ?? 'Player').join(' & ');
+  return h`${sheetHead(title)}
+    <p class="note">${match ? `Court ${match.court} · ${teams(match.teamA)} vs ${teams(match.teamB)}` : view.day.title}</p>
+    <div data-comments-list aria-live="polite">${commentList(view, match?.id ?? null)}</div>
+    ${view.day.shareToken ? h`<form class="stack comment-form" data-form="addComment">
+      <label class="field"><span>Your name (optional)</span><input name="author" type="text" maxlength="40" autocomplete="name"></label>
+      <label class="field"><span>Comment</span><textarea name="body" rows="3" maxlength="1000" required></textarea></label>
+      <p class="small muted">Visible to anyone with the session link.</p>
+      <div class="error" data-error role="alert" hidden></div>
+      <button class="btn btn-lime" type="submit">Post comment</button>
+    </form>` : ''}`;
+}
+
+function refreshCommentList(view) {
+  const modal = S.modal;
+  if (modal?.type !== 'comments' || modal.view.day.id !== view.day.id) return;
+  modal.view = view;
+  const list = $modal.querySelector('[data-comments-list]');
+  if (list) list.innerHTML = part(commentList(view, modal.match?.id ?? null));
+}
+
+FORM.addComment = async (fields, form) => {
+  const modal = S.modal;
+  const { view, match } = modal;
+  const nav = navId;
+  const endpoint = match ? `/api/matches/${match.id}/comments` : `/api/days/${view.day.id}/comments`;
+  const saved = await api(endpoint, { method: 'POST', body: fields });
+  const target = modal.view;
+  target.comments ??= [];
+  if (!target.comments.some((comment) => comment.id === saved.id)) target.comments.push(saved);
+  if (nav !== navId) return;
+  const count = commentsFor(target, saved.matchId).length;
+  const key = match?.id ?? 'session';
+  document.querySelectorAll(`[data-act="comments"][data-id="${view.day.id}"][data-key="${key}"] [data-comment-count]`)
+    .forEach((label) => { label.textContent = commentCount(count); });
+  if (S.modal === modal) {
+    form.elements.body.value = '';
+    refreshCommentList(target);
+  }
+  toast('Comment posted');
+};
 
 ACT.mode = ({ mode }) => {
   S.mode = mode;
@@ -1276,7 +1384,7 @@ function board() {
   if (!rows.length) return empty('No players yet', '');
   return h`<ul class="list card" style="padding:4px 14px">${rows.map((r) => h`<li class="leader ${r.rank === 1 ? 'first' : ''} ${r.eligible ? '' : 'out'}">
     <span class="rk">${r.rank ?? '·'}</span>
-    <span class="nm">${r.name}<span class="sub">${r.eligible ? `${r.played} played · ${avg(r)} avg` : r.played ? `${MIN_MATCHES - r.played} more to qualify` : 'Not played'}</span></span>
+    <span class="nm">${r.name}${profileDetails(r)}<span class="sub">${r.eligible ? `${r.played} played · ${avg(r)} avg` : r.played ? `${MIN_MATCHES - r.played} more to qualify` : 'Not played'}</span></span>
     <span class="rec"><b>${r.wins}–${r.losses}</b><span>${pct(r)}</span><span>${r.gamesWon} games</span></span>
   </li>`)}</ul>`;
 }
@@ -1528,6 +1636,7 @@ async function showMatch(dayId, matchId) {
     if (view.day.finishedAt) return go(`#/day/${dayId}`);
     if (!S.view.matches.some((m) => m.id === matchId)) throw new Error('That match was removed.');
     if (!S.modal) renderMatch();
+    else refreshCommentList(view);
   });
 }
 
@@ -1592,6 +1701,7 @@ function renderMatch() {
     <div class="state-line">${state}</div>
     ${m.status === 'incomplete' && m.incompleteReason ? h`<p class="incomplete-reason">Reason: ${m.incompleteReason}</p>` : ''}
     ${over ? '' : tip('score', 'Tap a side to give them the point', 'Undo fixes a slip. Stop match ends only this court; Stop Tennis ends the whole Tennis day.', true)}
+    ${commentButton(S.view, m, { glass: true })}
     ${main}
     <div class="tools">${tools}</div>
   </div>`);
@@ -1725,8 +1835,8 @@ function paintModal() {
   const fresh = !$modal.firstChild;
   if (fresh) modalReturnFocus = document.activeElement;
   document.body.style.overflow = 'hidden';
-  const body = { result: resultSheet, lineup: lineupSheet, finishDay: finishDaySheet, deleteDay: deleteDaySheet, incomplete: incompleteSheet, whatsNew: whatsNewSheet }[S.modal.type]();
-  const labels = { result: 'Match result', lineup: 'Match lineup', finishDay: 'Stop Tennis', deleteDay: 'Delete Tennis', incomplete: 'Stop match', whatsNew: 'What’s new in Slice' };
+  const body = { result: resultSheet, lineup: lineupSheet, finishDay: finishDaySheet, deleteDay: deleteDaySheet, incomplete: incompleteSheet, whatsNew: whatsNewSheet, comments: commentsSheet }[S.modal.type]();
+  const labels = { result: 'Match result', lineup: 'Match lineup', finishDay: 'Stop Tennis', deleteDay: 'Delete Tennis', incomplete: 'Stop match', whatsNew: 'What’s new in Slice', comments: S.modal.match ? 'Match comments' : 'Session comments' };
   $modal.innerHTML = part(h`<div class="overlay" data-act="overlay" style="${fresh ? '' : 'animation:none'}"><div class="sheet stack" role="dialog" aria-modal="true" aria-label="${labels[S.modal.type]}" style="${fresh ? '' : 'animation:none'}"><div class="grabber"></div>${body}</div></div>`);
   if (fresh) requestAnimationFrame(() => $modal.querySelector('.sheet [aria-label="Close"]')?.focus());
 }
@@ -2158,6 +2268,7 @@ async function showPublic(token) {
         lastJson = json;
         if (location.hash.match(/^#\/awards\/(player|pair)$/)) renderAward(location.hash.split('/').at(-1), true);
         else renderPublic();
+        refreshCommentList(data);
       }
     } catch (err) {
       if (nav !== navId) return;
@@ -2182,6 +2293,7 @@ function renderPublic() {
   paint(h`<div class="wrap">
     ${dayHero(true)}
     <a class="report-download" href="/api/public/${readLocal('slice.viewToken') ?? ''}/report.pdf" download>${I.download}<span>Download daily report</span><strong>PDF</strong></a>
+    ${commentButton(S.view)}
     ${S.view.day.finishedAt ? h`<section class="card session-finished"><span class="eyebrow">SESSION COMPLETE</span><h2>Celebrate the day</h2><div class="row wrap-row"><a class="btn btn-lime" href="#/awards/player">Player award</a><a class="btn btn-light" href="#/awards/pair">Pair award</a></div></section>` : ''}
     <div class="install-slot">${installTip()}</div>
     ${tip('viewer', 'Live view', 'Scores and standings update on their own.')}
